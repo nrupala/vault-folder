@@ -22,6 +22,9 @@ import {
   addFile, extractFile, removeFile, listEntries, vaultStatus, VaultError,
 } from '../src/vault.mjs';
 
+/**
+ * Prompt for a secret without echoing it: on a TTY, read in raw mode (Enter or Ctrl-D submits, Ctrl-C exits with code 130, backspace edits); when stdin is not a TTY, read piped input and resolve the trimmed first line. The label is written to stderr.
+ */
 function promptSecret(label) {
   return new Promise((resolve, reject) => {
     if (!process.stdin.isTTY) {
@@ -58,6 +61,9 @@ function promptSecret(label) {
   });
 }
 
+/**
+ * Return the vault password: the VF_PASSWORD environment value when set, otherwise an interactive prompt; an empty password raises NO_SECRET, and with confirm set a repeat prompt must match or MISMATCH is raised.
+ */
 async function getPassword(confirm = false) {
   if (process.env.VF_PASSWORD) return process.env.VF_PASSWORD;
   const pw = await promptSecret('Vault password: ');
@@ -69,6 +75,9 @@ async function getPassword(confirm = false) {
   return pw;
 }
 
+/**
+ * Open a vault session for the CLI: with useRecovery, take the key from VF_RECOVERY or a prompt and unlock via the recovery slot; otherwise unlock with the password.
+ */
 async function unlock(dir, useRecovery) {
   if (useRecovery) {
     const rec = process.env.VF_RECOVERY || (await promptSecret('Recovery key: '));
@@ -78,6 +87,9 @@ async function unlock(dir, useRecovery) {
   return unlockWithPassword(dir, await getPassword(false));
 }
 
+/**
+ * Format a byte count for display as B below 1 KiB, otherwise KiB, MiB or GiB with one or two decimal places.
+ */
 function humanSize(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
@@ -85,6 +97,9 @@ function humanSize(n) {
   return `${(n / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+/**
+ * CLI entry point: parse argv and dispatch the init, add, list, get, remove and status commands; the --recovery flag selects the recovery-key unlock path, and --name on add overrides the stored name of a single file.
+ */
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const useRecovery = rest.includes('--recovery');

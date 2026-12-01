@@ -49,6 +49,13 @@ price. Keep the key somewhere safe.
 For scripting, set `VF_PASSWORD` (and `VF_RECOVERY`) in the environment;
 otherwise you are prompted without echo.
 
+Commands: `init`, `add`, `list`, `get`, `remove`, `status`. The `status`
+command reads the vault header only and needs no password. Any command that
+opens a vault accepts `--recovery` to unlock with the recovery key instead of
+the password. On `add`, `--name <storedName>` overrides the stored name of a
+single file. Exit codes: 0 on success (and for a bare invocation, which
+prints usage), 1 on a vault or usage error, 2 for an unknown command.
+
 ## How it works
 
 The same envelope-encryption pattern as the Vault Tracker family, applied to files:

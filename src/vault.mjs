@@ -30,6 +30,9 @@ const MAGIC = Buffer.from('VF01', 'utf8');
 const WRAP_AAD = Buffer.from('vf-vault-key', 'utf8');
 
 export class VaultError extends Error {
+  /**
+   * Create a VaultError with a machine-readable code alongside the human-readable message.
+   */
   constructor(code, message) {
     super(message);
     this.name = 'VaultError';
@@ -39,14 +42,26 @@ export class VaultError extends Error {
 
 // ---------- small helpers ----------
 
+/**
+ * Encode a buffer as standard base64 text (RFC 4648, with padding).
+ */
 const b64 = (buf) => Buffer.from(buf).toString('base64');
+/**
+ * Decode base64 text back into a Buffer.
+ */
 const unb64 = (s) => Buffer.from(s, 'base64');
 
+/**
+ * Derive a 32-byte key-encryption key from a secret using PBKDF2-SHA-256 with the given salt and iteration count.
+ */
 async function deriveKek(secret, salt, iterations) {
   return pbkdf2Async(secret, salt, iterations, 32, 'sha256');
 }
 
 // AES-256-GCM with the 16-byte auth tag appended to the ciphertext.
+/**
+ * Encrypt plaintext with AES-256-GCM under a fresh random 12-byte nonce, binding the optional additional authenticated data; returns the nonce and the ciphertext with the 16-byte authentication tag appended.
+ */
 function gcmEncrypt(key, plaintext, aad) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
@@ -55,6 +70,9 @@ function gcmEncrypt(key, plaintext, aad) {
   return { nonce, ct: Buffer.concat([body, cipher.getAuthTag()]) };
 }
 
+/**
+ * Decrypt AES-256-GCM ciphertext whose final 16 bytes are the authentication tag, verifying the optional AAD; throws VaultError CORRUPT when the input is shorter than a tag and AUTH_FAILED when authentication fails.
+ */
 function gcmDecrypt(key, nonce, ctWithTag, aad) {
   if (ctWithTag.length < 16) throw new VaultError('CORRUPT', 'ciphertext too short');
   const tag = ctWithTag.subarray(ctWithTag.length - 16);
@@ -73,6 +91,9 @@ function gcmDecrypt(key, nonce, ctWithTag, aad) {
 
 const B32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+/**
+ * Encode bytes as RFC 4648 base32 text without padding, using the A-Z2-7 alphabet.
+ */
 export function base32Encode(buf) {
   let bits = 0;
   let value = 0;
@@ -89,6 +110,9 @@ export function base32Encode(buf) {
   return out;
 }
 
+/**
+ * Decode base32 text into a Buffer, ignoring case and any characters outside the A-Z2-7 alphabet.
+ */
 export function base32Decode(str) {
   const clean = String(str).toUpperCase().replace(/[^A-Z2-7]/g, '');
   let bits = 0;
@@ -105,21 +129,42 @@ export function base32Decode(str) {
   return Buffer.from(out);
 }
 
+/**
+ * Format raw base32 as a recovery key grouped in blocks of four characters joined by dashes.
+ */
 export function formatRecoveryKey(rawBase32) {
   return rawBase32.match(/.{1,4}/g).join('-');
 }
 
+/**
+ * Canonicalize a user-typed recovery key by decoding and re-encoding it, so dashes, spaces and lower case in the input do not matter.
+ */
 export function normalizeRecoveryKey(input) {
   return base32Encode(base32Decode(input));
 }
 
 // ---------- vault header / manifest ----------
 
+/**
+ * Path of the vault header file (vault.json) inside a vault directory.
+ */
 const headerPath = (dir) => path.join(dir, 'vault.json');
+/**
+ * Path of the encrypted manifest file (index.enc) inside a vault directory.
+ */
 const manifestPath = (dir) => path.join(dir, 'index.enc');
+/**
+ * Path of the directory holding the vault's encrypted object files.
+ */
 const objectsDir = (dir) => path.join(dir, 'objects');
+/**
+ * Path of one encrypted object file, named by its opaque id with a .vf suffix.
+ */
 const objectPath = (dir, id) => path.join(objectsDir(dir), `${id}.vf`);
 
+/**
+ * Read and parse vault.json, rejecting a missing or unrecognized header with NOT_A_VAULT and an unsupported format version with UNSUPPORTED_VERSION.
+ */
 async function readHeader(dir) {
   let raw;
   try {
@@ -135,6 +180,9 @@ async function readHeader(dir) {
   return header;
 }
 
+/**
+ * Encrypt the session manifest with the vault key (AAD vf-manifest) and write it to index.enc with mode 0600.
+ */
 async function saveManifest(session) {
   const plain = Buffer.from(JSON.stringify(session.manifest), 'utf8');
   const { nonce, ct } = gcmEncrypt(session.vk, plain, Buffer.from('vf-manifest', 'utf8'));
@@ -142,6 +190,9 @@ async function saveManifest(session) {
   await fsp.writeFile(manifestPath(session.dir), JSON.stringify(doc), { mode: 0o600 });
 }
 
+/**
+ * Read, decrypt and parse index.enc with the vault key; a missing or unreadable manifest raises VaultError CORRUPT, and a failed authentication propagates from the decrypt step.
+ */
 async function loadManifest(dir, vk) {
   let doc;
   try {
@@ -203,6 +254,9 @@ export async function createVault(dir, password, opts = {}) {
   return { recoveryKey: formatRecoveryKey(recoveryRaw) };
 }
 
+/**
+ * Unwrap the vault key with the given KEK, check the decrypted verifier against the expected plaintext, then load the manifest and return the open session; a failed unwrap raises BAD_SECRET and a verifier mismatch raises CORRUPT.
+ */
 async function unlockWithKek(dir, header, kek) {
   let vk;
   try {
@@ -218,12 +272,18 @@ async function unlockWithKek(dir, header, kek) {
   return { dir, vk, header, manifest };
 }
 
+/**
+ * Open a vault session by deriving the KEK from the password with the salt and iteration count recorded in the header.
+ */
 export async function unlockWithPassword(dir, password) {
   const header = await readHeader(dir);
   const kek = await deriveKek(password, unb64(header.kdf.salt), header.kdf.iterations);
   return unlockWithKek(dir, header, kek);
 }
 
+/**
+ * Open a vault session via the recovery wrap slot: normalize the recovery key, derive its KEK with the recovery salt, and unwrap through a header shim that swaps in the recovery wrap.
+ */
 export async function unlockWithRecovery(dir, recoveryKey) {
   const header = await readHeader(dir);
   const normalized = normalizeRecoveryKey(recoveryKey);
@@ -243,12 +303,18 @@ export async function vaultStatus(dir) {
   return { version: header.version, createdAt: header.createdAt, chunkSize: header.chunkSize, objects };
 }
 
+/**
+ * List manifest entries together with their ids, sorted by file name.
+ */
 export function listEntries(session) {
   return Object.entries(session.manifest.entries)
     .map(([id, e]) => ({ id, ...e }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Resolve an entry reference given as an id or an exact file name; raises NOT_FOUND when nothing matches and AMBIGUOUS when a name matches more than one entry.
+ */
 export function resolveEntry(session, ref) {
   if (session.manifest.entries[ref]) return { id: ref, ...session.manifest.entries[ref] };
   const matches = listEntries(session).filter((e) => e.name === ref);

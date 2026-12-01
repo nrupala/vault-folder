@@ -12,6 +12,9 @@ import {
 const PW = 'correct horse battery staple';
 const CHUNK = 64 * 1024;
 
+/**
+ * Create a throwaway vault in a fresh temporary directory with the test chunk size, register cleanup of the whole tree after the test, and return the root, vault dir and recovery key.
+ */
 async function tmpVault(t) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vf-test-'));
   t.after(() => fsp.rm(root, { recursive: true, force: true }));
@@ -20,6 +23,9 @@ async function tmpVault(t) {
   return { root, dir, recoveryKey };
 }
 
+/**
+ * Write bytes to a named file under root and return its path, as the source file for an add operation.
+ */
 async function writeSource(root, name, bytes) {
   const p = path.join(root, name);
   await fsp.writeFile(p, bytes);
